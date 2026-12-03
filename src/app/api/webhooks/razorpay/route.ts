@@ -1,85 +1,133 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
-import { db } from "@/lib/database/store";
+import { verifyRazorpayWebhookSignature } from "@/lib/razorpay";
+import { getServiceSupabase } from "@/lib/supabase/server";
 import { dispatchWhatsAppNotification } from "@/lib/whatsapp";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Backend Razorpay Webhook Handler
- * Cryptographically verifies asynchronous gateway notifications and updates order & payment states.
+ * Razorpay Webhook Handler (Idempotent & Supabase-backed)
  */
 export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.text();
     const signature = req.headers.get("x-razorpay-signature");
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || "rzp_whsec_secret_12345";
 
-    // In production, strictly enforce signature verification
-    const isLocalTest = !process.env.RAZORPAY_WEBHOOK_SECRET || webhookSecret.includes("12345");
-    
-    if (signature) {
-      const expectedSignature = crypto
-        .createHmac("sha256", webhookSecret)
-        .update(rawBody)
-        .digest("hex");
-
-      if (signature !== expectedSignature && !isLocalTest) {
-        console.error("[Razorpay Webhook] Signature mismatch. Webhook rejected.");
-        return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
-      }
-    } else if (!isLocalTest) {
-      return NextResponse.json({ error: "Missing x-razorpay-signature header" }, { status: 400 });
+    if (!verifyRazorpayWebhookSignature(rawBody, signature)) {
+      return NextResponse.json({ error: "Invalid or missing webhook signature" }, { status: 400 });
     }
 
     const payload = JSON.parse(rawBody);
-    const event = payload.event;
+    const eventType: string = payload.event || "unknown";
     const paymentEntity = payload.payload?.payment?.entity;
+    const refundEntity = payload.payload?.refund?.entity;
     const orderEntity = payload.payload?.order?.entity;
 
-    const paymentId = paymentEntity?.id;
-    const orderNumberNote = paymentEntity?.notes?.orderNumber || orderEntity?.notes?.orderNumber;
+    const paymentId: string | undefined = paymentEntity?.id || refundEntity?.payment_id;
+    const razorpayOrderId: string | undefined = paymentEntity?.order_id || orderEntity?.id;
+    const eventId =
+      req.headers.get("x-razorpay-event-id") ||
+      `${eventType}_${paymentId || razorpayOrderId || Date.now()}`;
 
-    if (orderNumberNote) {
-      const order = db.getOrderByIdOrNumber(orderNumberNote);
+    const supabase = getServiceSupabase();
 
-      if (order) {
-        if (event === "payment.captured" || event === "order.paid") {
-          order.paymentStatus = "paid";
-          order.updatedAt = new Date().toISOString();
-          db.saveOrdersToDisk();
+    // 1. Idempotency check
+    const { data: existingEvent } = await supabase
+      .from("webhook_events")
+      .select("event_id")
+      .eq("event_id", eventId)
+      .maybeSingle();
 
+    if (existingEvent) {
+      return NextResponse.json({ status: "ok", duplicate: true });
+    }
+
+    await supabase.from("webhook_events").insert({
+      event_id: eventId,
+      event_type: eventType,
+      razorpay_order_id: razorpayOrderId || null,
+      razorpay_payment_id: paymentId || null,
+      status: "processed",
+      payload,
+    });
+
+    // 2. Reconcile state in Supabase
+    if (eventType === "payment.captured" || eventType === "order.paid") {
+      if (paymentId) {
+        await supabase
+          .from("booking_payments")
+          .update({ status: "captured" })
+          .eq("razorpay_payment_id", paymentId);
+      }
+      if (razorpayOrderId) {
+        const { data: order } = await supabase
+          .from("orders")
+          .select("order_number, customer_name, amount_paid, balance_due, booking_status")
+          .eq("razorpay_order_id", razorpayOrderId)
+          .maybeSingle();
+
+        if (order) {
           dispatchWhatsAppNotification({
             eventType: "payment_verified",
-            dedupKey: `webhook_paid_${paymentId}`,
-            title: "Gateway Webhook: Payment Verified & Settled",
+            dedupKey: `wh_captured_${paymentId}`,
+            title: `Webhook Confirmed: #${order.order_number}`,
             details: {
-              orderNumber: order.orderNumber,
-              paymentId,
-              amount: `₹${(paymentEntity.amount / 100).toLocaleString("en-IN")}`,
-              customer: order.customerName,
-              gatewayEvent: event,
+              bookingId: order.order_number,
+              customer: order.customer_name,
+              paymentId: paymentId || "N/A",
+              amountCaptured: `₹${((paymentEntity?.amount || 0) / 100).toLocaleString("en-IN")}`,
             },
-          }).catch((e) => console.error("Webhook WhatsApp alert error:", e));
-        } else if (event === "payment.failed") {
-          order.paymentStatus = "failed";
-          order.notes = `Payment failed via gateway: ${paymentEntity.error_description || "Declined by bank"}`;
-          order.updatedAt = new Date().toISOString();
-          db.saveOrdersToDisk();
-        } else if (event === "refund.processed" || event === "refund.created") {
-          order.paymentStatus = "refunded";
-          order.status = "returned";
-          order.notes = `Refund of ₹${(payload.payload?.refund?.entity?.amount / 100) || 0} processed via Razorpay.`;
-          order.updatedAt = new Date().toISOString();
-          db.saveOrdersToDisk();
+          }).catch(() => {});
+        }
+      }
+    } else if (eventType === "payment.failed" && razorpayOrderId) {
+      await supabase
+        .from("orders")
+        .update({
+          payment_state: "Payment Failed",
+          payment_status: "failed",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("razorpay_order_id", razorpayOrderId)
+        .eq("booking_status", "Pending Payment");
+    } else if (
+      (eventType === "refund.processed" || eventType === "refund.created") &&
+      refundEntity?.payment_id
+    ) {
+      const targetStatus = eventType === "refund.processed" ? "refunded" : "razorpay_initiated";
+      await supabase
+        .from("refunds")
+        .update({
+          status: targetStatus,
+          razorpay_refund_id: refundEntity.id,
+          processed_at: eventType === "refund.processed" ? new Date().toISOString() : null,
+        })
+        .eq("razorpay_refund_id", refundEntity.id);
+
+      if (eventType === "refund.processed") {
+        const { data: payRow } = await supabase
+          .from("booking_payments")
+          .select("order_id")
+          .eq("razorpay_payment_id", refundEntity.payment_id)
+          .maybeSingle();
+
+        if (payRow?.order_id) {
+          await supabase
+            .from("orders")
+            .update({
+              payment_state: "Refunded",
+              payment_status: "refunded",
+              booking_status: "Refunded",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", payRow.order_id);
         }
       }
     }
 
     return NextResponse.json({ status: "ok", received: true });
   } catch (err: any) {
-    console.error("[Razorpay Webhook] Error processing event:", err);
-    return NextResponse.json({ error: err.message || "Webhook handling error" }, { status: 500 });
+    console.error("[Razorpay Webhook Error]:", err);
+    return NextResponse.json({ error: err?.message || "Webhook error" }, { status: 500 });
   }
 }
-

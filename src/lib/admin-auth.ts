@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import type { NextRequest } from "next/server";
-import { getServiceSupabase } from "@/lib/supabase/client";
+import { getServiceSupabase } from "@/lib/supabase/server";
 
 export const ADMIN_SESSION_COOKIE = "anil_admin_session";
 export const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@anilcommunications.com";
@@ -77,13 +77,11 @@ export function clearLoginRateLimit(identifier: string): void {
   loginAttempts.delete(key);
 }
 
-// Fallback session secret for HMAC signing - enforces cryptographic strength with bulletproof fallbacks
 export function getSessionSecret(): string {
-  const secret =
-    process.env.ADMIN_SESSION_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    "anil_communications_owner_hmac_secret_key_2026_belagavi";
+  const secret = process.env.ADMIN_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) {
+    throw new Error("ADMIN_SESSION_SECRET is not configured in server environment.");
+  }
   return secret;
 }
 
@@ -92,7 +90,7 @@ export function getAdminEmail(): string {
   return (
     process.env.ADMIN_EMAIL ||
     process.env.OWNER_NOTIFICATION_EMAIL ||
-    "admin@anilcommunications.com"
+    "anilsdayappanavar001@gmail.com"
   );
 }
 

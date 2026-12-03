@@ -197,20 +197,73 @@ export type OrderStatus =
   | "cancelled"
   | "returned";
 
+export type BookingStatus =
+  | "Pending Payment"
+  | "Reserved"
+  | "Awaiting Store Collection"
+  | "Collected"
+  | "Cancellation Requested"
+  | "Cancelled"
+  | "Refund Pending"
+  | "Refunded"
+  | "Expired";
+
+export type PaymentState =
+  | "Unpaid"
+  | "Partially Paid"
+  | "Fully Paid"
+  | "Refund Pending"
+  | "Refunded"
+  | "Payment Failed";
+
+export type PaymentOption = "advance_10" | "full_100" | "legacy";
+
+export interface BookingPaymentRecord {
+  id: string;
+  orderId: string;
+  userId?: string;
+  paymentStage: "online_advance_10" | "online_full_100" | "store_balance";
+  gateway: "razorpay" | "in_store";
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  amount: number;
+  currency: string;
+  status: "created" | "verified" | "captured" | "failed" | "refunded";
+  inStoreMethod?: string;
+  collectedBy?: string;
+  createdAt: string;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
+  userId?: string;
   customerName: string;
   customerPhone: string;
   customerEmail: string;
-  shippingAddress: {
-    street: string;
-    city: string;
-    state: string;
-    pincode: string;
+  shippingAddress?: {
+    street?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
     landmark?: string;
-  };
+  } | null;
   fulfillmentType?: "delivery" | "pickup";
+  bookingType?: "store_collection" | "legacy_order";
+  paymentOption?: PaymentOption;
+  bookingStatus?: BookingStatus;
+  paymentState?: PaymentState;
+  amountPaid?: number;
+  balanceDue?: number;
+  reservedAt?: string | null;
+  reservationExpiresAt?: string | null;
+  collectedAt?: string | null;
+  collectedBy?: string | null;
+  collectionPaymentMethod?: string | null;
+  collectionNotes?: string | null;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
+  bookingQrToken?: string | null;
   pickupDetails?: {
     storeName: string;
     storeAddress: string;
@@ -224,7 +277,7 @@ export interface Order {
   taxAmount: number;
   grandTotal: number;
   paymentMethod: "razorpay" | "cod";
-  paymentStatus: "pending" | "paid" | "failed" | "refunded";
+  paymentStatus: "pending" | "partially_paid" | "paid" | "failed" | "refunded";
   status: OrderStatus;
   trackingNumber?: string;
   notes?: string;

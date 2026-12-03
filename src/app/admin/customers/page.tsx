@@ -28,30 +28,34 @@ export default function AdminCustomersPage() {
     fetch("/api/orders", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
-        const orders = data.orders || [];
+        const orders = data.bookings || data.orders || [];
         const customerMap = new Map<string, CustomerRecord>();
 
-        // Build unique customer aggregation from genuine order records
         orders.forEach((o: any) => {
-          const key = (o.customerPhone || o.customerEmail || o.customerName).toLowerCase().trim();
+          const phone = o.customer_phone || o.customerPhone || "N/A";
+          const email = o.customer_email || o.customerEmail || "N/A";
+          const name = o.customer_name || o.customerName || "Customer";
+          const total = Number(o.grand_total ?? o.grandTotal ?? 0);
+          const created = o.created_at || o.createdAt;
+          const key = (phone !== "N/A" ? phone : email !== "N/A" ? email : name).toLowerCase().trim();
           if (!customerMap.has(key)) {
             customerMap.set(key, {
               id: `cust-${customerMap.size + 1}`,
-              name: o.customerName || "Customer",
-              email: o.customerEmail || "N/A",
-              phone: o.customerPhone || "N/A",
+              name,
+              email,
+              phone,
               totalOrders: 1,
-              totalSpent: o.grandTotal || 0,
-              firstSeen: o.createdAt,
-              lastOrderDate: o.createdAt,
+              totalSpent: total,
+              firstSeen: created,
+              lastOrderDate: created,
               role: "customer",
             });
           } else {
             const existing = customerMap.get(key)!;
             existing.totalOrders += 1;
-            existing.totalSpent += o.grandTotal || 0;
-            if (new Date(o.createdAt) > new Date(existing.lastOrderDate)) {
-              existing.lastOrderDate = o.createdAt;
+            existing.totalSpent += total;
+            if (new Date(created) > new Date(existing.lastOrderDate)) {
+              existing.lastOrderDate = created;
             }
           }
         });

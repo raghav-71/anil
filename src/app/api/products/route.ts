@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/database/store";
 import { verifyAdminSession } from "@/lib/admin-auth";
-import { getServiceSupabase } from "@/lib/supabase/client";
+import { getServiceSupabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -123,14 +123,14 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       products,
-      categories: db.getCategories(),
-      brands: db.getBrands(),
+      categories,
+      brands,
     },
     {
       headers: {
-        "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
-        Pragma: "no-cache",
-        Expires: "0",
+        "Cache-Control": includeUnpublished
+          ? "no-store, no-cache, must-revalidate"
+          : "public, s-maxage=30, stale-while-revalidate=60",
       },
     }
   );

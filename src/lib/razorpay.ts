@@ -1,58 +1,62 @@
 import crypto from "crypto";
 import Razorpay from "razorpay";
 
-const DEFAULT_RAZORPAY_KEY_ID = "rzp_test_U0K13p9FHXBPXx";
-const DEFAULT_RAZORPAY_KEY_SECRET = "gB76s7yidA6TUrr983rLMD4l";
+export type RazorpayMode = "test" | "live";
 
-/**
- * Returns an authenticated Razorpay instance using environment variables.
- * Safe for server-side usage only. Never expose KEY_SECRET to frontend code.
- */
-export function getRazorpayClient(): Razorpay {
-  const key_id =
-    process.env.RAZORPAY_KEY_ID ||
-    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-    DEFAULT_RAZORPAY_KEY_ID;
-  const key_secret =
-    process.env.RAZORPAY_KEY_SECRET ||
-    DEFAULT_RAZORPAY_KEY_SECRET;
-
-  if (!key_id || !key_secret) {
-    throw new Error("Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.");
-  }
-
-  return new Razorpay({
-    key_id,
-    key_secret,
-  });
+export function getRazorpayMode(): RazorpayMode {
+  return process.env.RAZORPAY_MODE === "live" ? "live" : "test";
 }
 
-/**
- * Cryptographically verifies Razorpay payment signature using HMAC-SHA256
- * Algorithm: HMAC-SHA256(order_id + "|" + payment_id, KEY_SECRET)
- */
+export function getRazorpayCredentials(): {
+  mode: RazorpayMode;
+  keyId: string;
+  keySecret: string;
+} {
+  const mode = getRazorpayMode();
+
+  if (mode === "live") {
+    const keyId = process.env.RAZORPAY_LIVE_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_LIVE_KEY_ID || "";
+    const keySecret = process.env.RAZORPAY_LIVE_KEY_SECRET || "";
+    if (!keyId.startsWith("rzp_live_") || !keySecret) {
+      throw new Error("RAZORPAY_MODE=live requires valid rzp_live_ credentials.");
+    }
+    return { mode, keyId, keySecret };
+  }
+
+  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
+  if (!keyId || !keySecret || keyId.includes("YourRazorpay") || keySecret.includes("YourRazorpay")) {
+    throw new Error("Razorpay test credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.");
+  }
+  return { mode, keyId, keySecret };
+}
+
+export function getRazorpayPublicKeyId(): string {
+  const { keyId } = getRazorpayCredentials();
+  return keyId;
+}
+
+export function getRazorpayClient(): Razorpay {
+  const { keyId, keySecret } = getRazorpayCredentials();
+  return new Razorpay({ key_id: keyId, key_secret: keySecret });
+}
+
 export function verifyRazorpaySignature(params: {
   orderId: string;
   paymentId: string;
   signature: string;
-  secret?: string;
 }): boolean {
-  const secret =
-    params.secret ||
-    process.env.RAZORPAY_KEY_SECRET ||
-    DEFAULT_RAZORPAY_KEY_SECRET;
-
-  if (!secret || !params.orderId || !params.paymentId || !params.signature) {
+  const { keySecret } = getRazorpayCredentials();
+  if (!keySecret || !params.orderId || !params.paymentId || !params.signature) {
     return false;
   }
 
   const body = `${params.orderId}|${params.paymentId}`;
   const expectedSignature = crypto
-    .createHmac("sha256", secret)
+    .createHmac("sha256", keySecret)
     .update(body)
     .digest("hex");
 
-  // Constant-time string comparison to prevent timing attacks
   if (expectedSignature.length !== params.signature.length) {
     return false;
   }
@@ -63,22 +67,32 @@ export function verifyRazorpaySignature(params: {
   );
 }
 
-/**
- * Checks if Razorpay keys are configured in environment
- */
-export function isRazorpayConfigured(): boolean {
-  const keyId =
-    process.env.RAZORPAY_KEY_ID ||
-    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-    DEFAULT_RAZORPAY_KEY_ID;
-  const keySecret =
-    process.env.RAZORPAY_KEY_SECRET ||
-    DEFAULT_RAZORPAY_KEY_SECRET;
+export function verifyRazorpayWebhookSignature(rawBody: string, signature: string | null): boolean {
+  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || "";
+  if (!webhookSecret || webhookSecret.includes("YourRazorpay") || !signature) {
+    return false;
+  }
 
-  return Boolean(
-    keyId &&
-    keySecret &&
-    !keyId.includes("dummy") &&
-    !keySecret.includes("dummy")
+  const expectedSignature = crypto
+    .createHmac("sha256", webhookSecret)
+    .update(rawBody)
+    .digest("hex");
+
+  if (expectedSignature.length !== signature.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(
+    Buffer.from(expectedSignature, "utf-8"),
+    Buffer.from(signature, "utf-8")
   );
+}
+
+export function isRazorpayConfigured(): boolean {
+  try {
+    getRazorpayCredentials();
+    return true;
+  } catch {
+    return false;
+  }
 }

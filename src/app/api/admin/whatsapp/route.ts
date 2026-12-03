@@ -4,7 +4,7 @@ import {
   getWhatsAppNotificationLogs,
   dispatchWhatsAppNotification,
 } from "@/lib/whatsapp";
-import { getServiceSupabase } from "@/lib/supabase/client";
+import { getServiceSupabase } from "@/lib/supabase/server";
 import { verifyAdminSession } from "@/lib/admin-auth";
 
 // In-memory preferences fallback

@@ -18,7 +18,7 @@ import {
 } from "@/types";
 import { generateInvoiceNumber, generateOrderNumber } from "../utils";
 import { calculateGstInclusive } from "../tax-calculator";
-import { getServiceSupabase } from "../supabase/client";
+import { getServiceSupabase } from "../supabase/server";
 import importedCatalog from "./imported-catalog.json";
 
 const CATALOG_FILE_PATH = path.join(process.cwd(), "src", "lib", "database", "imported-catalog.json");

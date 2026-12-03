@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/database/store";
-import { getServiceSupabase } from "@/lib/supabase/client";
+import { createServerSupabase, getServiceSupabase } from "@/lib/supabase/server";
 
 export async function GET(req: NextRequest) {
   try {
@@ -40,6 +40,15 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const serverClient = createServerSupabase();
+    const {
+      data: { user },
+      error: authErr,
+    } = await serverClient.auth.getUser();
+    if (authErr || !user) {
+      return NextResponse.json({ error: "Authentication required to post a review" }, { status: 401 });
+    }
+
     const body = await req.json();
     const { productId, productName, userName, rating, title, comment } = body;
 

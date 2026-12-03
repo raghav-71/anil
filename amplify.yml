@@ -6,7 +6,7 @@ frontend:
         - npm ci --cache .npm --prefer-offline
     build:
       commands:
-        - env | grep -E '^(NEXT_PUBLIC_|RAZORPAY_|SUPABASE_|ADMIN_)' >> .env.production || true
+        - env | grep -E '^(NEXT_PUBLIC_|RAZORPAY_|SUPABASE_|ADMIN_|GMAIL_|OWNER_NOTIFICATION_EMAIL|WHATSAPP_|CORS_ALLOWED_ORIGINS)' >> .env.production || true
         - npm run build
   artifacts:
     baseDirectory: .next

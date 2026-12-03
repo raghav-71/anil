@@ -11,7 +11,8 @@ import {
   UserCheck,
   AlertTriangle,
 } from "lucide-react";
-import { ADMIN_EMAIL } from "@/lib/admin-auth";
+import { BUSINESS } from "@/lib/business-config";
+const ADMIN_EMAIL = BUSINESS.owner.adminEmail;
 
 export default function SecurityPage() {
   const [currentPin, setCurrentPin] = useState("");

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/database/store";
 import { verifyAdminSession } from "@/lib/admin-auth";
-import { getServiceSupabase } from "@/lib/supabase/client";
+import { getServiceSupabase } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 

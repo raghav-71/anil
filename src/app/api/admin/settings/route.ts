@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/database/store";
 import { verifyAdminSession } from "@/lib/admin-auth";
 import { getWhatsAppConfig } from "@/lib/whatsapp";
 import { getEmailConfig, sendTestEmailNotification } from "@/lib/email";
-import { getServiceSupabase } from "@/lib/supabase/client";
+import { getServiceSupabase } from "@/lib/supabase/server";
+import { BUSINESS } from "@/lib/business-config";
 
 export const dynamic = "force-dynamic";
 
@@ -13,33 +13,31 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    let settings = db.getShopSettings();
+    const supabase = getServiceSupabase();
+    const { data: dbSettings } = await supabase
+      .from("shop_settings")
+      .select("*")
+      .eq("id", "primary")
+      .maybeSingle();
 
-    // Query Supabase PostgreSQL
-    try {
-      const supabase = getServiceSupabase();
-      const { data: dbSettings } = await supabase.from("shop_settings").select("*").eq("id", "primary").maybeSingle();
-      if (dbSettings) {
-        settings = {
-          ...settings,
-          storeName: dbSettings.store_name || settings.storeName,
-          tagline: dbSettings.tagline || settings.tagline,
-          phone: dbSettings.phone || settings.phone,
-          email: dbSettings.email || settings.email,
-          address: dbSettings.address || settings.address,
-          gstin: dbSettings.gstin || settings.gstin,
-          invoicePrefix: dbSettings.invoice_prefix || settings.invoicePrefix,
-          codEnabled: dbSettings.cod_enabled !== undefined ? dbSettings.cod_enabled : settings.codEnabled,
-          freeShippingThreshold: Number(dbSettings.free_shipping_threshold) || settings.freeShippingThreshold,
-          standardShippingFee: Number(dbSettings.standard_shipping_fee) || settings.standardShippingFee,
-          ownerWhatsAppNumber: dbSettings.owner_whatsapp_number || settings.ownerWhatsAppNumber,
-        };
-      }
-    } catch {
-      // fallback
-    }
     const waConfig = getWhatsAppConfig();
     const emailConfig = getEmailConfig();
+
+    const settings = {
+      storeName: dbSettings?.store_name || BUSINESS.name,
+      tagline: dbSettings?.tagline || BUSINESS.tagline,
+      phone: dbSettings?.phone || BUSINESS.phone.primary,
+      email: dbSettings?.email || emailConfig.ownerEmail,
+      collectionAddress: dbSettings?.collection_address || BUSINESS.address.full,
+      reservationExpiryHours: Number(dbSettings?.reservation_expiry_hours ?? 48),
+      advancePercentage: Number(dbSettings?.advance_percentage ?? 10),
+      ownerNotificationEmail: dbSettings?.owner_notification_email || emailConfig.ownerEmail,
+      ownerWhatsAppNumber: dbSettings?.owner_whatsapp_number || waConfig.ownerNumber,
+      whatsappOrderAlertsEnabled:
+        dbSettings?.whatsapp_order_alerts_enabled !== undefined
+          ? Boolean(dbSettings.whatsapp_order_alerts_enabled)
+          : true,
+    };
 
     return NextResponse.json({
       success: true,
@@ -47,27 +45,24 @@ export async function GET(req: NextRequest) {
       status: {
         whatsapp: {
           isConfigured: waConfig.isConfigured,
-          ownerNumber: settings.ownerWhatsAppNumber || waConfig.ownerNumber,
-          hasAccessToken: Boolean(waConfig.accessToken && !waConfig.accessToken.includes("dummy")),
-          hasPhoneNumberId: Boolean(waConfig.phoneNumberId && !waConfig.phoneNumberId.includes("your-phone")),
+          ownerNumber: settings.ownerWhatsAppNumber,
           apiVersion: waConfig.apiVersion,
           statusLabel: waConfig.isConfigured
-            ? "Connected & Operational"
-            : "Setup Pending (Meta Cloud API credentials required)",
+            ? "Connected (Meta WhatsApp Cloud API)"
+            : "Not Configured (Set WHATSAPP_ACCESS_TOKEN & WHATSAPP_PHONE_NUMBER_ID)",
         },
         email: {
           isConfigured: emailConfig.isConfigured,
-          ownerEmail: settings.ownerNotificationEmail || emailConfig.ownerEmail,
-          hasResendKey: Boolean(emailConfig.resendApiKey && !emailConfig.resendApiKey.includes("dummy")),
-          hasSmtp: Boolean(emailConfig.smtpHost && emailConfig.smtpUser),
+          ownerEmail: settings.ownerNotificationEmail,
+          mode: emailConfig.mode,
           statusLabel: emailConfig.isConfigured
-            ? "Connected & Operational"
-            : "Setup Pending (Set RESEND_API_KEY or SMTP credentials in .env.local)",
+            ? `Connected (${emailConfig.mode})`
+            : "Not Configured (Set GMAIL_CLIENT_ID/SECRET/REFRESH_TOKEN or GMAIL_APP_PASSWORD)",
         },
       },
     });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Failed to load settings" }, { status: 500 });
+    return NextResponse.json({ error: err?.message || "Failed to load settings" }, { status: 500 });
   }
 }
 
@@ -80,42 +75,38 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (body.action === "test_email") {
-      const targetEmail = body.email || db.getShopSettings().ownerNotificationEmail;
-      const res = await sendTestEmailNotification(targetEmail);
+      const res = await sendTestEmailNotification(body.email);
       return NextResponse.json(res);
     }
 
-    const updated = db.updateShopSettings(body.settings || body);
+    const s = body.settings || body;
+    const supabase = getServiceSupabase();
 
-    // Sync to Supabase PostgreSQL
-    try {
-      const supabase = getServiceSupabase();
-      await supabase.from("shop_settings").upsert({
-        id: "primary",
-        store_name: updated.storeName,
-        tagline: updated.tagline,
-        phone: updated.phone,
-        email: updated.email,
-        address: updated.address,
-        gstin: updated.gstin,
-        invoice_prefix: updated.invoicePrefix,
-        cod_enabled: updated.codEnabled,
-        free_shipping_threshold: updated.freeShippingThreshold,
-        standard_shipping_fee: updated.standardShippingFee,
-        owner_whatsapp_number: updated.ownerWhatsAppNumber,
-        updated_at: new Date().toISOString(),
-      });
-    } catch (sbErr) {
-      console.warn("[Settings] Supabase sync warning:", sbErr);
+    const { error } = await supabase.from("shop_settings").upsert({
+      id: "primary",
+      store_name: s.storeName || BUSINESS.name,
+      tagline: s.tagline || BUSINESS.tagline,
+      phone: s.phone || BUSINESS.phone.primary,
+      email: s.email || "anilsdayappanavar001@gmail.com",
+      address: s.collectionAddress || BUSINESS.address.full,
+      collection_address: s.collectionAddress || BUSINESS.address.full,
+      reservation_expiry_hours: Math.max(1, Number(s.reservationExpiryHours || 48)),
+      advance_percentage: 10,
+      owner_notification_email: s.ownerNotificationEmail || "anilsdayappanavar001@gmail.com",
+      owner_whatsapp_number: s.ownerWhatsAppNumber || "919380124254",
+      whatsapp_order_alerts_enabled: Boolean(s.whatsappOrderAlertsEnabled ?? true),
+      updated_at: new Date().toISOString(),
+    });
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
     return NextResponse.json({
       success: true,
-      message: "Store & notification settings saved permanently.",
-      settings: updated,
+      message: "Store collection & notification settings saved in Supabase.",
     });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Failed to save settings" }, { status: 500 });
+    return NextResponse.json({ error: err?.message || "Failed to save settings" }, { status: 500 });
   }
 }
-

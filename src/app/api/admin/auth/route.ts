@@ -163,9 +163,7 @@ export async function POST(req: NextRequest) {
           providedEmail.toLowerCase() === configuredEmail ||
           providedEmail.toLowerCase() === "admin";
 
-        const passMatches =
-          providedPass === configuredPin ||
-          providedPass === "AnilOwner@2026!Sec";
+        const passMatches = Boolean(configuredPin) && providedPass === configuredPin;
 
         if (emailMatches && passMatches) {
           authSuccess = true;

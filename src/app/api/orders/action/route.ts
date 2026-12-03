@@ -1,105 +1,109 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/database/store";
+import { createServerSupabase, getServiceSupabase } from "@/lib/supabase/server";
 import { dispatchWhatsAppNotification } from "@/lib/whatsapp";
-import { verifyAdminSession } from "@/lib/admin-auth";
-import { syncOrderStatusToSupabase } from "@/lib/database/supabase-orders";
+import { dispatchOwnerEmailNotification } from "@/lib/email";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { orderId, action, reason, customerPhone, customerEmail } = body;
+    const serverClient = createServerSupabase();
+    const {
+      data: { user },
+      error: authErr,
+    } = await serverClient.auth.getUser();
 
-    if (!orderId || !action) {
-      return NextResponse.json({ error: "Order ID and action are required" }, { status: 400 });
+    if (authErr || !user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const order = db.getOrders().find((o) => o.id === orderId || o.orderNumber === orderId);
+    const body = await req.json().catch(() => ({}));
+    const { orderId, action, reason } = body;
 
-    if (!order) {
-      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    if (!orderId || action !== "cancel") {
+      return NextResponse.json({ error: "Invalid booking action." }, { status: 400 });
     }
 
-    // Authorization verification: must be admin OR verified customer of this order
-    const isAdmin = verifyAdminSession(req);
-    if (!isAdmin) {
-      const cleanReqPhone = customerPhone ? String(customerPhone).replace(/\D/g, "") : "";
-      const cleanOrderPhone = order.customerPhone ? String(order.customerPhone).replace(/\D/g, "") : "";
-      const matchesPhone =
-        cleanReqPhone.length >= 10 &&
-        cleanOrderPhone.length >= 10 &&
-        (cleanOrderPhone.includes(cleanReqPhone) || cleanReqPhone.includes(cleanOrderPhone));
+    const supabase = getServiceSupabase();
+    const { data: booking, error: fetchErr } = await supabase
+      .from("orders")
+      .select("*, items:order_items(*)")
+      .or(`id.eq.${orderId},order_number.eq.${orderId}`)
+      .eq("user_id", user.id)
+      .maybeSingle();
 
-      const cleanReqEmail = customerEmail ? String(customerEmail).trim().toLowerCase() : "";
-      const cleanOrderEmail = order.customerEmail ? String(order.customerEmail).trim().toLowerCase() : "";
-      const matchesEmail = cleanReqEmail && cleanOrderEmail && cleanReqEmail === cleanOrderEmail;
-
-      if (!matchesPhone && !matchesEmail) {
-        return NextResponse.json(
-          { error: "Unauthorized: You do not have permission to modify this consignment." },
-          { status: 403 }
-        );
-      }
+    if (fetchErr || !booking) {
+      return NextResponse.json({ error: "Booking not found." }, { status: 404 });
     }
 
-    if (action === "cancel") {
-      const res = db.cancelOrder(orderId, reason || "Cancelled by client");
-      if (!res.success) {
-        return NextResponse.json({ error: res.message }, { status: 400 });
-      }
-
-      // Sync cancellation to Supabase
-      syncOrderStatusToSupabase(orderId, { status: "cancelled" }).catch((e) =>
-        console.error("Supabase cancel status sync error:", e)
+    if (!["Reserved", "Awaiting Store Collection"].includes(booking.booking_status)) {
+      return NextResponse.json(
+        { error: `Cannot request cancellation in status '${booking.booking_status}'.` },
+        { status: 400 }
       );
-
-      // Dispatch owner notification
-      dispatchWhatsAppNotification({
-        eventType: "cancellation_requested",
-        dedupKey: `cancel_${order?.orderNumber || orderId}`,
-        title: "Order Cancellation Requested",
-        details: {
-          orderNumber: order?.orderNumber || orderId,
-          customer: order?.customerName || "Customer",
-          phone: order?.customerPhone || "N/A",
-          reason: reason || "Customer requested cancellation",
-          orderTotal: order ? `₹${order.grandTotal.toLocaleString("en-IN")}` : "N/A",
-        },
-      }).catch((e) => console.error("WhatsApp cancel notification failed:", e));
-
-      return NextResponse.json({ success: true, message: res.message });
     }
 
-    if (action === "return") {
-      const res = db.requestReturn(orderId, reason || "Customer return request");
-      if (!res.success) {
-        return NextResponse.json({ error: res.message }, { status: 400 });
-      }
+    const cleanReason =
+      (typeof reason === "string" && reason.trim()) || "Customer requested cancellation";
 
-      // Sync return to Supabase
-      syncOrderStatusToSupabase(orderId, { status: "returned" }).catch((e) =>
-        console.error("Supabase return status sync error:", e)
-      );
+    // Mark as Cancellation Requested (no automatic unapproved refund)
+    await supabase
+      .from("orders")
+      .update({
+        booking_status: "Cancellation Requested",
+        notes: `${booking.notes || ""} | Cancel reason: ${cleanReason}`.trim(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", booking.id);
 
-      // Dispatch owner notification
-      dispatchWhatsAppNotification({
-        eventType: "return_requested",
-        dedupKey: `return_${order?.orderNumber || orderId}`,
-        title: "Return / Replacement Requested",
-        details: {
-          orderNumber: order?.orderNumber || orderId,
-          customer: order?.customerName || "Customer",
-          phone: order?.customerPhone || "N/A",
-          reason: reason || "Return / replacement requested",
-          orderTotal: order ? `₹${order.grandTotal.toLocaleString("en-IN")}` : "N/A",
-        },
-      }).catch((e) => console.error("WhatsApp return notification failed:", e));
+    await supabase.from("refunds").insert({
+      order_id: booking.id,
+      requested_by: user.id,
+      reason: cleanReason,
+      refund_amount: Number(booking.amount_paid || 0),
+      status: "requested",
+    });
 
-      return NextResponse.json({ success: true, message: res.message });
-    }
+    const productSummary = (booking.items || [])
+      .map((i: any) => `${i.product_title} x${i.quantity}`)
+      .join(", ");
 
-    return NextResponse.json({ error: "Invalid action" }, { status: 400 });
+    dispatchWhatsAppNotification({
+      eventType: "cancellation_requested",
+      dedupKey: `cancel_wa_${booking.order_number}`,
+      title: `Cancellation Requested #${booking.order_number}`,
+      details: {
+        bookingId: booking.order_number,
+        customer: booking.customer_name,
+        phone: `+91 ${booking.customer_phone}`,
+        amountPaid: `₹${Number(booking.amount_paid).toLocaleString("en-IN")}`,
+        reason: cleanReason,
+      },
+    }).catch(() => {});
+
+    dispatchOwnerEmailNotification({
+      eventType: "cancellation_requested",
+      dedupKey: `cancel_mail_${booking.order_number}`,
+      subject: `[Cancellation Request] Booking #${booking.order_number}`,
+      customerName: booking.customer_name,
+      customerEmail: booking.customer_email || user.email || "",
+      customerPhone: booking.customer_phone,
+      bookingId: booking.order_number,
+      productSummary,
+      amountPaid: Number(booking.amount_paid),
+      balanceDue: Number(booking.balance_due),
+      bookingStatus: "Cancellation Requested",
+      enquiryText: cleanReason,
+    }).catch(() => {});
+
+    return NextResponse.json({
+      success: true,
+      message: "Cancellation request submitted. Store owner will review and approve any eligible refund.",
+    });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Failed to process order action" }, { status: 500 });
+    return NextResponse.json(
+      { error: err?.message || "Failed to submit cancellation request" },
+      { status: 500 }
+    );
   }
 }
-

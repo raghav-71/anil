@@ -1,231 +1,221 @@
 "use client";
 
-import React, { useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Navbar } from "@/components/storefront/Navbar";
-import { Footer } from "@/components/storefront/Footer";
+import React, { useState, useEffect, Suspense } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
-import { Mail, Lock, ArrowRight, AlertCircle, CheckCircle2, KeyRound } from "lucide-react";
+import { BUSINESS } from "@/lib/business-config";
+import {
+  MapPin,
+  ShieldCheck,
+  AlertCircle,
+  Loader2,
+  Store,
+  CheckCircle2,
+} from "lucide-react";
 
-export default function CustomerLoginPage() {
+function sanitizeNext(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
+  return raw;
+}
+
+function GoogleLoginContent() {
+  const searchParams = useSearchParams();
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const nextPath = sanitizeNext(searchParams.get("next"));
+  const urlError = searchParams.get("error");
+  const setupRequired = searchParams.get("setup") === "required";
+
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [error, setError] = useState<string | null>(urlError);
 
-  // Password Recovery State
-  const [showForgot, setShowForgot] = useState(false);
-  const [forgotEmail, setForgotEmail] = useState("");
-  const [forgotLoading, setForgotLoading] = useState(false);
-  const [forgotFeedback, setForgotFeedback] = useState<string | null>(null);
+  const isConfigured = Boolean(
+    supabase &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      !process.env.NEXT_PUBLIC_SUPABASE_URL.includes("your-supabase-project")
+  );
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (!supabase || setupRequired) {
+      setCheckingSession(false);
+      return;
+    }
+
+    supabase.auth
+      .getUser()
+      .then(({ data: { user } }: { data: { user: any } }) => {
+        if (user) {
+          router.replace(nextPath);
+        } else {
+          setCheckingSession(false);
+        }
+      })
+      .catch(() => setCheckingSession(false));
+  }, [nextPath, router, setupRequired]);
+
+  const handleGoogleSignIn = async () => {
+    if (!isConfigured || !supabase) {
+      setError("Google OAuth / Supabase authentication is not configured yet.");
+      return;
+    }
+
     setError(null);
     setLoading(true);
 
     try {
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
+      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`;
+      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo,
+          queryParams: {
+            prompt: "select_account",
+          },
+        },
       });
 
-      if (signInError) {
-        throw new Error(signInError.message);
-      }
-
-      // Sync customer profile into PostgreSQL
-      if (data?.user) {
-        try {
-          await fetch("/api/auth/sync-profile", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              authUserId: data.user.id,
-              email: data.user.email,
-              fullName: data.user.user_metadata?.full_name || data.user.email?.split("@")[0],
-              phone: data.user.user_metadata?.phone || "",
-            }),
-          });
-        } catch (syncErr) {
-          console.warn("Profile sync warning:", syncErr);
+      if (oauthErr) {
+        const msg = oauthErr.message || "";
+        if (msg.toLowerCase().includes("provider is not enabled")) {
+          throw new Error(
+            "Google Sign-In is not enabled in Supabase Auth yet. Enable Google under Supabase Authentication -> Sign In / Providers -> Google and add your Google OAuth Client ID & Secret."
+          );
         }
-      }
-
-      if (data?.session) {
-        router.push("/account");
-      } else {
-        router.push("/orders");
+        throw new Error(msg);
       }
     } catch (err: any) {
-      setError(err.message || "Invalid email or password. Please check your credentials.");
-    } finally {
+      setError(
+        err?.message ||
+          "Unable to start Google Sign-In. Please verify Google OAuth is enabled in Supabase Auth."
+      );
       setLoading(false);
     }
   };
 
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setForgotFeedback(null);
-    setForgotLoading(true);
-
-    try {
-      const redirectUrl = typeof window !== "undefined" ? `${window.location.origin}/account?tab=security` : undefined;
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(forgotEmail.trim(), {
-        redirectTo: redirectUrl,
-      });
-
-      if (resetError) throw new Error(resetError.message);
-
-      setForgotFeedback("Password recovery link sent! Please check your email inbox to reset your password.");
-    } catch (err: any) {
-      setForgotFeedback(err.message || "Failed to initiate password reset.");
-    } finally {
-      setForgotLoading(false);
-    }
-  };
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-[#FFEDDB] flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <Loader2 className="w-8 h-8 animate-spin text-[#8B597B] mx-auto" />
+          <p className="text-xs font-medium text-[#493129]/70">Checking session...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#ffeedb]">
-      <Navbar />
-
-      <main className="flex-1 flex items-center justify-center p-6 py-16">
-        <div className="max-w-md w-full bg-[#fffaf5] border border-[#493129]/10 rounded-3xl p-8 sm:p-10 shadow-subtle space-y-6">
+    <div className="min-h-screen bg-[#FFEDDB] text-[#493129] flex flex-col justify-between p-4 sm:p-6">
+      <div className="flex-1 flex items-center justify-center">
+        <div className="w-full max-w-md bg-[#FFFAF5] border border-[#493129]/15 rounded-3xl p-7 sm:p-10 shadow-sm space-y-6">
+          {/* Store Branding */}
           <div className="text-center space-y-2">
-            <span className="text-[10px] uppercase font-bold tracking-[0.25em] text-[#8b597b]">
-              Client Access
-            </span>
-            <h1 className="font-serif text-3xl text-[#493129]">Customer Sign In</h1>
-            <p className="text-xs text-[#493129]/70 font-sans">
-              Access your order history, delivery addresses, and GST tax invoices.
+            <div className="w-14 h-14 rounded-2xl bg-[#493129] text-[#FFEDDB] flex items-center justify-center mx-auto">
+              <Store className="w-7 h-7" />
+            </div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#8B597B]">
+              In-Store Product Booking &amp; Collection
+            </p>
+            <h1 className="font-serif text-2xl sm:text-3xl text-[#493129] font-bold tracking-tight">
+              {BUSINESS.name}
+            </h1>
+            <p className="text-xs text-[#493129]/75 leading-relaxed">
+              Sign in with your Google account to browse our catalogue, book products with 10% advance or 100% online payment, and collect in-store.
             </p>
           </div>
 
+          {/* Setup Requirement Notice (never bypasses auth) */}
+          {(!isConfigured || setupRequired) && (
+            <div className="p-4 rounded-2xl bg-[#FFDEC7]/70 border border-[#8B597B]/30 text-xs text-[#493129] space-y-1.5">
+              <div className="flex items-center gap-2 font-bold text-[#8B597B]">
+                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                <span>Google OAuth Setup Required</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-[#493129]/80">
+                Supabase Google OAuth credentials must be configured in environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`) and enabled under Supabase Auth Providers before customers can sign in.
+              </p>
+            </div>
+          )}
+
+          {/* Error Feedback */}
           {error && (
-            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-rose-800 text-xs flex items-start gap-2.5">
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
-          {!showForgot ? (
-            <form onSubmit={handleSubmit} className="space-y-4 text-xs font-sans">
-              <div>
-                <label className="font-semibold text-[#493129] block mb-1">Email Address</label>
-                <div className="relative">
-                  <Mail className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#493129]/40" />
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="ramesh@example.com"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-full bg-[#ffeedb]/60 border border-[#493129]/15 text-[#493129] focus:outline-none focus:border-[#8b597b]"
+          {/* Official Google OAuth Button */}
+          <button
+            type="button"
+            onClick={handleGoogleSignIn}
+            disabled={loading || !isConfigured || setupRequired}
+            className="w-full py-3.5 px-5 rounded-full bg-[#493129] hover:bg-[#8B597B] disabled:opacity-50 text-[#FFEDDB] font-bold text-sm flex items-center justify-center gap-3 transition shadow-sm"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Redirecting to Google...</span>
+              </>
+            ) : (
+              <>
+                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#FFEDDB"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
                   />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-semibold text-[#493129]">Password</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setForgotEmail(email);
-                      setShowForgot(true);
-                    }}
-                    className="text-[11px] text-[#8b597b] hover:text-[#493129] font-medium"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
-                <div className="relative">
-                  <Lock className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#493129]/40" />
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-full bg-[#ffeedb]/60 border border-[#493129]/15 text-[#493129] focus:outline-none focus:border-[#8b597b]"
+                  <path
+                    fill="#EFA3A0"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
                   />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3 rounded-full bg-[#493129] hover:bg-[#35221b] text-[#ffeedb] font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition disabled:opacity-50"
-              >
-                <span>{loading ? "Authenticating..." : "Sign In to Client Account"}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleResetPassword} className="space-y-4 text-xs font-sans">
-              <div className="p-3 bg-[#ffeedb]/50 border border-[#493129]/10 rounded-2xl">
-                <div className="flex items-center gap-2 font-bold text-[#493129] mb-1">
-                  <KeyRound className="w-4 h-4 text-[#8b597b]" />
-                  <span>Password Recovery</span>
-                </div>
-                <p className="text-[11px] text-[#806D63] leading-relaxed">
-                  Enter your registered email address. We will send a secure password reset link to your inbox.
-                </p>
-              </div>
-
-              {forgotFeedback && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                  <span>{forgotFeedback}</span>
-                </div>
-              )}
-
-              <div>
-                <label className="font-semibold text-[#493129] block mb-1">Your Registered Email</label>
-                <div className="relative">
-                  <Mail className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#493129]/40" />
-                  <input
-                    type="email"
-                    required
-                    value={forgotEmail}
-                    onChange={(e) => setForgotEmail(e.target.value)}
-                    placeholder="ramesh@example.com"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-full bg-[#ffeedb]/60 border border-[#493129]/15 text-[#493129] focus:outline-none focus:border-[#8b597b]"
+                  <path
+                    fill="#FFDEC7"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
                   />
-                </div>
-              </div>
+                  <path
+                    fill="#FFEDDB"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+              </>
+            )}
+          </button>
 
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  type="submit"
-                  disabled={forgotLoading}
-                  className="flex-1 py-2.5 rounded-full bg-[#493129] hover:bg-[#35221b] text-[#ffeedb] font-bold text-xs transition disabled:opacity-50"
-                >
-                  {forgotLoading ? "Sending Link..." : "Send Reset Link"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowForgot(false)}
-                  className="px-4 py-2.5 rounded-full bg-[#ffeedb] hover:bg-[#ffdec7] text-[#493129] font-semibold text-xs transition"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          )}
-
-          <div className="text-center pt-2 text-xs text-[#493129]/70">
-            <span>New client? </span>
-            <Link href="/register" className="text-[#8b597b] font-semibold hover:underline">
-              Create an account
-            </Link>
+          {/* Key Highlights */}
+          <div className="pt-2 border-t border-[#493129]/10 space-y-2 text-[11px] text-[#493129]/80">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#8B597B] flex-shrink-0" />
+              <span>Reserve with 10% Advance or Pay 100% Online via Razorpay</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#8B597B] flex-shrink-0" />
+              <span>Verified Stock Reservation &amp; Downloadable Collection Receipt</span>
+            </div>
+            <div className="flex items-start gap-2">
+              <MapPin className="w-3.5 h-3.5 text-[#8B597B] flex-shrink-0 mt-0.5" />
+              <span>Collection: {BUSINESS.address.full}</span>
+            </div>
           </div>
         </div>
-      </main>
+      </div>
 
-      <Footer />
+      <footer className="text-center text-[11px] text-[#493129]/60 py-4">
+        {BUSINESS.copyright()}
+      </footer>
     </div>
+  );
+}
+
+export default function CustomerLoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#FFEDDB] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 animate-spin text-[#8B597B]" />
+        </div>
+      }
+    >
+      <GoogleLoginContent />
+    </Suspense>
   );
 }

@@ -1,4 +1,4 @@
-import { getServiceSupabase } from "@/lib/supabase/client";
+import { getServiceSupabase } from "@/lib/supabase/server";
 import { Order, OrderItem } from "@/types";
 
 /**

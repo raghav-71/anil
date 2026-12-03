@@ -1,60 +1,41 @@
 /**
  * Centralized Business Configuration for ANIL COMMUNICATION & ZEROX
- * 
- * All business identity, contact details, address, and service information
- * are maintained here as the single source of truth.
- * 
- * Update this file to change business information across the entire website.
+ * Online Booking & In-Store Collection Platform
  */
 
 export const BUSINESS = {
-  /** Official business display name (as printed on the shop signboard) */
   name: "ANIL COMMUNICATION & ZEROX",
-
-  /** Short brand name for URLs, SEO slugs, internal references */
   brandSlug: "anil-communication",
+  tagline: "Online Product Booking & In-Store Collection",
+  domain: "master.d24f9e3ionvzbw.amplifyapp.com",
+  url: process.env.NEXT_PUBLIC_APP_URL || "https://master.d24f9e3ionvzbw.amplifyapp.com",
 
-  /** Business tagline */
-  tagline: "Premium Smartphones & Accessories",
-
-  /** Domain (update when live) */
-  domain: "anilcommunications.com",
-  url: "https://anilcommunications.com",
-
-  /** Contact Numbers */
   phone: {
-    /** Primary WhatsApp + customer contact */
     primary: "+91 9380124254",
     primaryRaw: "919380124254",
-    /** Alternative telephone contacts (NOT WhatsApp) */
     alt1: "+91 8095908042",
     alt2: "+91 9538865867",
   },
 
-  /** WhatsApp */
   whatsapp: {
     link: "https://wa.me/919380124254",
     displayNumber: "+91 9380124254",
-    /** Build a WhatsApp link with a prefilled message */
     chatLink: (message: string) =>
       `https://wa.me/919380124254?text=${encodeURIComponent(message)}`,
   },
 
-  /** Official shop address */
   address: {
-    line1: "Near Canara Bank",
-    line2: "Belagavi",
+    line1: "Bagalkot Main Road, Pant Nagar",
+    line2: "Near Canara Bank",
+    city: "Belagavi",
     landmark: "Near Canara Bank",
     pincode: "591103",
     state: "Karnataka",
     country: "India",
-    /** Full formatted address */
-    full: "Near Canara Bank, Belagavi, Karnataka - 591103, India",
-    /** Short one-line address */
-    short: "Near Canara Bank, Belagavi, Karnataka - 591103",
+    full: "Anil Communication & Zerox, Bagalkot Main Road, Pant Nagar, Near Canara Bank, PIN 591103, Karnataka, India.",
+    short: "Bagalkot Main Road, Pant Nagar, Near Canara Bank, PIN 591103",
   },
 
-  /** Official business services offered at the physical shop */
   services: [
     "Mobile phones & accessories",
     "All types of mobile repairing",
@@ -64,36 +45,37 @@ export const BUSINESS = {
     "Taxi availability",
   ] as const,
 
-  /** Owner info */
   owner: {
     displayName: "Shop Owner",
-    adminEmail: "admin@anilcommunications.com",
+    adminEmail: "anilsdayappanavar001@gmail.com",
   },
 
-  /** Copyright */
+  gst: {
+    registered: false,
+    gstin: "",
+  },
+
+  booking: {
+    advancePercent: 10,
+    defaultExpiryHours: 48,
+    collectionInstructions:
+      "Please visit Anil Communication & Zerox with your Booking ID / QR Code and a valid photo ID. If you reserved with a 10% advance, pay the remaining 90% balance in-store via Cash, UPI, or Card upon inspection and collection.",
+  },
+
   copyright: (year = new Date().getFullYear()) =>
     `© ${year} ANIL COMMUNICATION & ZEROX. All rights reserved.`,
 
-  /** SEO metadata */
   seo: {
-    title: "ANIL COMMUNICATION & ZEROX | Mobile Phones & Accessories Store",
+    title: "ANIL COMMUNICATION & ZEROX | Online Booking & In-Store Collection",
     description:
-      "Shop authentic smartphones, keypad phones, wireless earbuds, neckbands, and headphones with 100% manufacturer warranty and fast delivery. Belagavi, Karnataka.",
-    ogTitle: "ANIL COMMUNICATION & ZEROX – Mobile Phones & Accessories",
+      "Browse genuine smartphones, keypad phones, and accessories online. Reserve with 10% advance or pay 100% online and collect directly from Anil Communication & Zerox, Pant Nagar, PIN 591103.",
+    ogTitle: "ANIL COMMUNICATION & ZEROX – Online Booking & In-Store Collection",
     ogDescription:
-      "Your trusted destination for 5G smartphones, feature phones, and certified audio accessories. 100% genuine, factory sealed with manufacturer warranty.",
+      "Reserve smartphones and accessories online with 10% advance or 100% online payment and collect at our shop near Canara Bank, Pant Nagar.",
   },
 
-  /** GST Registration */
-  gst: {
-    registered: true,
-    gstin: "29CQWPK2582Q1ZC",
-  },
-
-  /** Invoice / order footer text */
-  invoiceFooter:
-    "Thank you for shopping with ANIL COMMUNICATION & ZEROX!\nGoods once sold carry manufacturer warranty.\nPlease preserve this invoice for warranty and claim services.",
+  receiptFooter:
+    "Thank you for booking with ANIL COMMUNICATION & ZEROX!\nPlease present this receipt and Booking ID at the store counter for verification and collection.",
 } as const;
 
 export default BUSINESS;
-
