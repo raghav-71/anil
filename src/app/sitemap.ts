@@ -1,8 +1,8 @@
 import { MetadataRoute } from "next";
-import { db } from "@/lib/database/store";
+import { getServiceSupabase } from "@/lib/supabase/server";
 
-export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = "https://anilcommunications.com";
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://anilcommunications.com";
 
   const staticRoutes: MetadataRoute.Sitemap = [
     { url: baseUrl, lastModified: new Date(), changeFrequency: "daily", priority: 1.0 },
@@ -14,14 +14,22 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${baseUrl}/orders`, lastModified: new Date(), changeFrequency: "always", priority: 0.5 },
   ];
 
-  const products = db.getProducts();
-  const productRoutes: MetadataRoute.Sitemap = products.map((p) => ({
-    url: `${baseUrl}/product/${p.slug}`,
-    lastModified: new Date(p.createdAt),
-    changeFrequency: "weekly",
-    priority: 0.8,
-  }));
+  try {
+    const supabase = getServiceSupabase();
+    const { data: products } = await supabase
+      .from("products")
+      .select("slug, updated_at, created_at")
+      .eq("is_active", true);
 
-  return [...staticRoutes, ...productRoutes];
+    const productRoutes: MetadataRoute.Sitemap = (products || []).map((p: any) => ({
+      url: `${baseUrl}/product/${p.slug}`,
+      lastModified: new Date(p.updated_at || p.created_at || Date.now()),
+      changeFrequency: "weekly",
+      priority: 0.8,
+    }));
+
+    return [...staticRoutes, ...productRoutes];
+  } catch {
+    return staticRoutes;
+  }
 }
-

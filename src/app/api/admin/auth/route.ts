@@ -7,14 +7,16 @@ import {
   createAdminToken,
   getAuthenticatedAdmin,
   verifyAdminFromDatabase,
-  checkLoginRateLimit,
-  recordFailedLogin,
-  clearLoginRateLimit,
+  checkLoginRateLimitPersistent,
+  recordFailedLoginPersistent,
+  clearLoginRateLimitPersistent,
 } from "@/lib/admin-auth";
 
 export const dynamic = "force-dynamic";
 
 function getClientIp(req: NextRequest): string {
+  const cfIp = req.headers.get("cf-connecting-ip");
+  if (cfIp) return cfIp.trim();
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) {
     return forwarded.split(",")[0].trim();
@@ -57,8 +59,8 @@ export async function POST(req: NextRequest) {
 
     const rateKey = `${clientIp}_${providedEmail || "unknown"}`;
 
-    // 1. Check Brute-Force Rate Limiting
-    const rateCheck = checkLoginRateLimit(rateKey);
+    // 1. Check Brute-Force Rate Limiting (KV-backed across isolates)
+    const rateCheck = await checkLoginRateLimitPersistent(rateKey);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
@@ -139,7 +141,7 @@ export async function POST(req: NextRequest) {
             console.warn(
               `[AdminAuth] Access denied for non-admin user: ${providedEmail.replace(/(.{2})(.*)(@.*)/, "$1***$3")}`
             );
-            recordFailedLogin(rateKey);
+            await recordFailedLoginPersistent(rateKey);
             return NextResponse.json(
               { error: "Access denied. This account does not possess store administration privileges." },
               { status: 403 }
@@ -182,7 +184,7 @@ export async function POST(req: NextRequest) {
 
     // 4. HANDLE AUTHENTICATION FAILURE
     if (!authSuccess) {
-      const failRecord = recordFailedLogin(rateKey);
+      const failRecord = await recordFailedLoginPersistent(rateKey);
       if (failRecord.blocked) {
         return NextResponse.json(
           {
@@ -205,7 +207,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 5. SUCCESS: Clear rate-limit history
-    clearLoginRateLimit(rateKey);
+    await clearLoginRateLimitPersistent(rateKey);
 
     // 6. Generate cryptographically signed HMAC-SHA256 session token
     const token = createAdminToken(adminPayload, 7);

@@ -22,7 +22,7 @@ const CreateOrderSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     // 1. Require authenticated Google customer session
-    const serverClient = createServerSupabase();
+    const serverClient = await createServerSupabase();
     const {
       data: { user },
       error: authError,

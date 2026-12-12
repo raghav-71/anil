@@ -49,7 +49,7 @@ export default function CustomerAccountPage() {
         if (profRes.ok) {
           const profData = await profRes.json();
           if (profData?.profile) {
-            setFullName(profData.profile.full_name || fullName);
+            setFullName((prev) => profData.profile.full_name || prev);
             setPhone(profData.profile.phone || "");
           }
         }

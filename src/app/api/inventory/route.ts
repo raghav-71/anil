@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/database/store";
 import { verifyAdminSession } from "@/lib/admin-auth";
 import { getServiceSupabase } from "@/lib/supabase/server";
 
@@ -10,15 +9,22 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // 1. Try Supabase PostgreSQL first
   try {
     const supabase = getServiceSupabase();
     const { data: dbVariants, error } = await supabase
       .from("product_variants")
       .select("*, products(id, title, brand_name, category_name)");
 
-    if (!error && dbVariants && dbVariants.length > 0) {
-      const inventoryList = dbVariants.map((v: any) => ({
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    const inventoryList = (dbVariants || []).map((v: any) => {
+      const stockQuantity = Number(v.stock_quantity) || 0;
+      const lowStockThreshold = Number(v.low_stock_threshold) || 5;
+      const sellingPrice = Number(v.selling_price) || 0;
+      const costPrice = Number(v.cost_price) || 0;
+      return {
         productId: v.product_id,
         productTitle: v.products?.title || "Product",
         brandName: v.products?.brand_name || "General",
@@ -27,71 +33,42 @@ export async function GET(req: NextRequest) {
         sku: v.sku,
         barcode: v.barcode,
         variantName: `${v.color || ""} ${v.storage || ""}`.trim() || "Standard",
-        stockQuantity: Number(v.stock_quantity) || 0,
-        lowStockThreshold: Number(v.low_stock_threshold) || 5,
-        sellingPrice: Number(v.selling_price) || 0,
-        costPrice: Number(v.cost_price) || 0,
-        stockValue: (Number(v.stock_quantity) || 0) * (Number(v.cost_price) || Number(v.selling_price) * 0.8),
-        isLowStock: (Number(v.stock_quantity) || 0) <= (Number(v.low_stock_threshold) || 5) && (Number(v.stock_quantity) || 0) > 0,
-        isOutOfStock: (Number(v.stock_quantity) || 0) === 0,
-      }));
+        stockQuantity,
+        lowStockThreshold,
+        sellingPrice,
+        costPrice,
+        stockValue: stockQuantity * (costPrice || sellingPrice * 0.8),
+        isLowStock: stockQuantity <= lowStockThreshold && stockQuantity > 0,
+        isOutOfStock: stockQuantity === 0,
+      };
+    });
 
-      const { data: dbMovements } = await supabase
-        .from("inventory_movements")
-        .select("*")
-        .order("created_at", { ascending: false });
+    const { data: dbMovements, error: movErr } = await supabase
+      .from("inventory_movements")
+      .select("*")
+      .order("created_at", { ascending: false });
 
-      return NextResponse.json(
-        {
-          inventoryList,
-          movements: dbMovements && dbMovements.length > 0 ? dbMovements : db.getInventoryMovements(),
-        },
-        {
-          headers: {
-            "Cache-Control": "no-store, no-cache, must-revalidate",
-          },
-        }
-      );
+    if (movErr) {
+      return NextResponse.json({ error: movErr.message }, { status: 500 });
     }
-  } catch {
-    // fallback
-  }
 
-  const movements = db.getInventoryMovements();
-  const products = db.getProducts();
-
-  // Consolidate current stock table
-  const inventoryList = products.flatMap((p) =>
-    p.variants.map((v) => ({
-      productId: p.id,
-      productTitle: p.title,
-      brandName: p.brandName,
-      categoryName: p.categoryName,
-      variantId: v.id,
-      sku: v.sku,
-      barcode: v.barcode,
-      variantName: `${v.color || ""} ${v.storage || ""}`.trim() || "Standard",
-      stockQuantity: v.stockQuantity,
-      lowStockThreshold: v.lowStockThreshold,
-      sellingPrice: v.sellingPrice,
-      costPrice: v.costPrice,
-      stockValue: v.stockQuantity * (v.costPrice || v.sellingPrice * 0.8),
-      isLowStock: v.stockQuantity <= v.lowStockThreshold && v.stockQuantity > 0,
-      isOutOfStock: v.stockQuantity === 0,
-    }))
-  );
-
-  return NextResponse.json(
-    {
-      inventoryList,
-      movements,
-    },
-    {
-      headers: {
-        "Cache-Control": "no-store, no-cache, must-revalidate",
+    return NextResponse.json(
+      {
+        inventoryList,
+        movements: dbMovements || [],
       },
-    }
-  );
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+        },
+      }
+    );
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: err?.message || "Failed to load inventory" },
+      { status: 500 }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -102,48 +79,62 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { variantId, quantityChange, type, notes, performedBy } = body;
+    const delta = Number(quantityChange);
 
-    const success = db.adjustStock(
-      variantId,
-      Number(quantityChange),
-      type,
-      notes || "Manual stock adjustment",
-      performedBy || "Shop Owner"
-    );
-
-    if (!success) {
+    if (!variantId || Number.isNaN(delta) || delta === 0) {
       return NextResponse.json(
-        { error: "Stock adjustment failed. Insufficient stock or invalid variant ID." },
+        { error: "Valid variantId and non-zero quantityChange are required." },
         { status: 400 }
       );
     }
 
-    // Sync to Supabase PostgreSQL
-    try {
-      const supabase = getServiceSupabase();
-      await supabase.from("inventory_movements").insert([
-        {
-          variant_id: variantId,
-          quantity_change: Number(quantityChange),
-          movement_type: type || "manual_adjustment",
-          notes: notes || "Manual stock adjustment",
-          performed_by: performedBy || "Shop Owner",
-        },
-      ]);
+    const supabase = getServiceSupabase();
+    const { data: variant, error: vErr } = await supabase
+      .from("product_variants")
+      .select("id, stock_quantity")
+      .eq("id", variantId)
+      .maybeSingle();
 
-      const targetVariant = db.getVariantById(variantId);
-      if (targetVariant) {
-        await supabase
-          .from("product_variants")
-          .update({ stock_quantity: targetVariant.variant.stockQuantity })
-          .eq("id", variantId);
-      }
-    } catch (sbErr) {
-      console.warn("[Inventory] Supabase adjust stock warning:", sbErr);
+    if (vErr || !variant) {
+      return NextResponse.json(
+        { error: "Stock adjustment failed. Invalid variant ID." },
+        { status: 400 }
+      );
+    }
+
+    const newStock = Number(variant.stock_quantity || 0) + delta;
+    if (newStock < 0) {
+      return NextResponse.json(
+        { error: "Stock adjustment failed. Insufficient stock." },
+        { status: 400 }
+      );
+    }
+
+    const { error: updateErr } = await supabase
+      .from("product_variants")
+      .update({ stock_quantity: newStock })
+      .eq("id", variantId);
+
+    if (updateErr) {
+      return NextResponse.json({ error: updateErr.message }, { status: 500 });
+    }
+
+    const { error: movErr } = await supabase.from("inventory_movements").insert([
+      {
+        variant_id: variantId,
+        quantity_change: delta,
+        movement_type: type || "manual_adjustment",
+        notes: notes || "Manual stock adjustment",
+        performed_by: performedBy || "Shop Owner",
+      },
+    ]);
+
+    if (movErr) {
+      console.warn("[Inventory] Movement log warning:", movErr.message);
     }
 
     return NextResponse.json(
-      { success: true },
+      { success: true, stockQuantity: newStock },
       {
         headers: {
           "Cache-Control": "no-store, no-cache, must-revalidate",

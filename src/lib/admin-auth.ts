@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import type { NextRequest } from "next/server";
 import { getServiceSupabase } from "@/lib/supabase/server";
+import { getAdminStateKV } from "@/lib/cf-kv";
 
 export const ADMIN_SESSION_COOKIE = "anil_admin_session";
 export const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@anilcommunications.com";
@@ -75,6 +76,88 @@ export function recordFailedLogin(identifier: string): {
 export function clearLoginRateLimit(identifier: string): void {
   const key = identifier.toLowerCase().trim();
   loginAttempts.delete(key);
+}
+
+const KV_RATE_PREFIX = "ratelimit:admin:";
+const KV_RATE_TTL_SECONDS = Math.ceil(WINDOW_DURATION_MS / 1000);
+
+/**
+ * Multi-isolate rate-limit check backed by Cloudflare KV (`ADMIN_STATE_KV`),
+ * falling back to in-memory `loginAttempts` outside Workers.
+ * Note: Cloudflare KV is eventually consistent (read-modify-write is non-atomic).
+ */
+export async function checkLoginRateLimitPersistent(identifier: string): Promise<{
+  allowed: boolean;
+  remainingAttempts: number;
+  retryAfterSeconds?: number;
+}> {
+  const kv = await getAdminStateKV();
+  if (!kv) {
+    return checkLoginRateLimit(identifier);
+  }
+
+  const key = `${KV_RATE_PREFIX}${identifier.toLowerCase().trim()}`;
+  const raw = (await kv.get(key, "json")) as AttemptRecord | null;
+  if (!raw) {
+    return { allowed: true, remainingAttempts: MAX_ATTEMPTS };
+  }
+
+  const now = Date.now();
+  if (raw.blockedUntil && raw.blockedUntil > now) {
+    return {
+      allowed: false,
+      remainingAttempts: 0,
+      retryAfterSeconds: Math.ceil((raw.blockedUntil - now) / 1000),
+    };
+  }
+
+  if (now - raw.lastAttempt > WINDOW_DURATION_MS) {
+    await kv.delete(key);
+    return { allowed: true, remainingAttempts: MAX_ATTEMPTS };
+  }
+
+  const remaining = Math.max(0, MAX_ATTEMPTS - raw.attempts);
+  return { allowed: remaining > 0, remainingAttempts: remaining };
+}
+
+export async function recordFailedLoginPersistent(identifier: string): Promise<{
+  blocked: boolean;
+  retryAfterSeconds?: number;
+}> {
+  const kv = await getAdminStateKV();
+  if (!kv) {
+    return recordFailedLogin(identifier);
+  }
+
+  const now = Date.now();
+  const key = `${KV_RATE_PREFIX}${identifier.toLowerCase().trim()}`;
+  let record = (await kv.get(key, "json")) as AttemptRecord | null;
+
+  if (!record || now - record.lastAttempt > WINDOW_DURATION_MS) {
+    record = { attempts: 1, lastAttempt: now };
+  } else {
+    record.attempts += 1;
+    record.lastAttempt = now;
+  }
+
+  if (record.attempts >= MAX_ATTEMPTS) {
+    record.blockedUntil = now + BLOCK_DURATION_MS;
+    await kv.put(key, JSON.stringify(record), { expirationTtl: KV_RATE_TTL_SECONDS });
+    return { blocked: true, retryAfterSeconds: Math.ceil(BLOCK_DURATION_MS / 1000) };
+  }
+
+  await kv.put(key, JSON.stringify(record), { expirationTtl: KV_RATE_TTL_SECONDS });
+  return { blocked: false };
+}
+
+export async function clearLoginRateLimitPersistent(identifier: string): Promise<void> {
+  const kv = await getAdminStateKV();
+  if (!kv) {
+    clearLoginRateLimit(identifier);
+    return;
+  }
+  const key = `${KV_RATE_PREFIX}${identifier.toLowerCase().trim()}`;
+  await kv.delete(key);
 }
 
 export function getSessionSecret(): string {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Star, ThumbsUp, CheckCircle, ShieldCheck, MessageSquarePlus, X } from "lucide-react";
 import { Review } from "@/types";
 
@@ -17,7 +17,7 @@ export function ReviewsSection({ productId, productName }: { productId: string; 
   const [submitting, setSubmitting] = useState(false);
   const [submitFeedback, setSubmitFeedback] = useState<string | null>(null);
 
-  const fetchReviews = () => {
+  const fetchReviews = useCallback(() => {
     fetch(`/api/reviews?productId=${productId}`)
       .then((res) => res.json())
       .then((data) => {
@@ -25,11 +25,11 @@ export function ReviewsSection({ productId, productName }: { productId: string; 
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  };
+  }, [productId]);
 
   useEffect(() => {
     fetchReviews();
-  }, [productId]);
+  }, [fetchReviews]);
 
   const handleVoteHelpful = async (reviewId: string) => {
     try {

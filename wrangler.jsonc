@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "anil-communications",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2025-05-05",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "anil-communications"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "ADMIN_STATE_KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  "vars": {
+    "RAZORPAY_MODE": "test"
+  }
+}

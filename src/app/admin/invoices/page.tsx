@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 
 export const dynamic = "force-dynamic";
 import { formatCurrency, formatCurrencyExact, formatDate } from "@/lib/utils";
@@ -24,7 +24,7 @@ export default function AdminInvoicesPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeInvoice, setActiveInvoice] = useState<Invoice | null>(null);
 
-  const loadInvoices = () => {
+  const loadInvoices = useCallback(() => {
     setLoading(true);
     const deviceToken =
       typeof window !== "undefined"
@@ -40,11 +40,11 @@ export default function AdminInvoicesPage() {
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  };
+  }, [searchQuery]);
 
   useEffect(() => {
     loadInvoices();
-  }, [searchQuery]);
+  }, [loadInvoices]);
 
   const handlePrint = (inv: Invoice) => {
     setActiveInvoice(inv);

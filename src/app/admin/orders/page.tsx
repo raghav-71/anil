@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { downloadBookingReceiptPdf } from "@/lib/receipt-generator";
 import {
@@ -26,7 +26,7 @@ export default function AdminBookingsPage() {
   const [collectNotes, setCollectNotes] = useState("");
   const [processing, setProcessing] = useState(false);
 
-  const loadBookings = async () => {
+  const loadBookings = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -40,12 +40,12 @@ export default function AdminBookingsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter, searchQuery]);
 
   useEffect(() => {
     const t = setTimeout(loadBookings, 200);
     return () => clearTimeout(t);
-  }, [statusFilter, searchQuery]);
+  }, [loadBookings]);
 
   const handleConfirmCollection = async () => {
     if (!selected) return;

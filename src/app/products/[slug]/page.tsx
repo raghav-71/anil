@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
 
-export default function ProductSlugRedirect({
+export default async function ProductSlugRedirect({
   params,
 }: {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 }) {
-  redirect(`/product/${params.slug}`);
+  const { slug } = await params;
+  redirect(`/product/${slug}`);
 }

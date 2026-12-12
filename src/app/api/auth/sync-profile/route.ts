@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const serverClient = createServerSupabase();
+    const serverClient = await createServerSupabase();
     const {
       data: { user },
       error: authErr,
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
 
 export async function GET() {
   try {
-    const serverClient = createServerSupabase();
+    const serverClient = await createServerSupabase();
     const {
       data: { user },
       error: authErr,

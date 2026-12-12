@@ -1,13 +1,14 @@
 import { redirect } from "next/navigation";
 
-export default function ProductsRedirect({
+export default async function ProductsRedirect({
   searchParams,
 }: {
-  searchParams: { [key: string]: string | string[] | undefined };
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
+  const resolvedSearchParams = await searchParams;
   const query = new URLSearchParams();
-  if (searchParams) {
-    Object.entries(searchParams).forEach(([key, value]) => {
+  if (resolvedSearchParams) {
+    Object.entries(resolvedSearchParams).forEach(([key, value]) => {
       if (typeof value === "string") {
         query.set(key, value);
       }

@@ -1,9 +1,8 @@
 import { unstable_cache } from "next/cache";
 import { getServiceSupabase } from "@/lib/supabase/server";
-import { db } from "@/lib/database/store";
 import { Product, Category, Brand } from "@/types";
 
-function mapDbProduct(p: any): Product {
+export function mapDbProduct(p: any): Product {
   return {
     id: p.id,
     title: p.title,
@@ -63,41 +62,35 @@ export const getCachedStorefrontCatalog = unstable_cache(
           supabase.from("brands").select("*").order("name"),
         ]);
 
-      if (!pErr && dbProducts && dbProducts.length > 0) {
+      if (!pErr && dbProducts) {
         return {
           products: dbProducts.map(mapDbProduct),
-          categories:
-            dbCats && dbCats.length > 0
-              ? dbCats.map((c: any) => ({
-                  id: c.id,
-                  name: c.name,
-                  slug: c.slug,
-                  description: c.description,
-                  imageUrl: c.image_url,
-                  isActive: Boolean(c.is_active),
-                }))
-              : db.getCategories(),
-          brands:
-            dbBrands && dbBrands.length > 0
-              ? dbBrands.map((b: any) => ({
-                  id: b.id,
-                  name: b.name,
-                  slug: b.slug,
-                  logoUrl: b.logo_url,
-                  bannerUrl: b.banner_url,
-                  isFeatured: Boolean(b.is_featured),
-                }))
-              : db.getBrands(),
+          categories: (dbCats || []).map((c: any) => ({
+            id: c.id,
+            name: c.name,
+            slug: c.slug,
+            description: c.description,
+            imageUrl: c.image_url,
+            isActive: Boolean(c.is_active),
+          })),
+          brands: (dbBrands || []).map((b: any) => ({
+            id: b.id,
+            name: b.name,
+            slug: b.slug,
+            logoUrl: b.logo_url,
+            bannerUrl: b.banner_url,
+            isFeatured: Boolean(b.is_featured),
+          })),
         };
       }
     } catch (err) {
-      console.warn("[Catalog SSR] Falling back to local catalog snapshot:", err);
+      console.warn("[Catalog SSR] Supabase catalog fetch warning:", err);
     }
 
     return {
-      products: db.getProducts().filter((p) => p.isActive),
-      categories: db.getCategories(),
-      brands: db.getBrands(),
+      products: [],
+      categories: [],
+      brands: [],
     };
   },
   ["storefront-catalog-v1"],
@@ -117,8 +110,9 @@ export async function getProductBySlugServer(slug: string): Promise<Product | nu
     if (!error && data) {
       return mapDbProduct(data);
     }
-  } catch {}
+  } catch (err) {
+    console.warn("[Catalog SSR] Product slug lookup warning:", err);
+  }
 
-  const fallback = db.getProducts().find((p) => p.slug === slug && p.isActive);
-  return fallback || null;
+  return null;
 }

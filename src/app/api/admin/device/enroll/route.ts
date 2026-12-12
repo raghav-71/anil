@@ -10,11 +10,14 @@ export async function POST(req: NextRequest) {
   try {
     const { masterPasskey, deviceName, enrolledBy } = await req.json();
 
-    const result = deviceAuth.enrollDevice({
+    const result = await deviceAuth.enrollDeviceAsync({
       masterPasskey,
       deviceName: deviceName || "Shop Primary Computer",
       enrolledBy: enrolledBy || "Shop Owner",
-      ipAddress: req.ip || "127.0.0.1",
+      ipAddress:
+        req.headers.get("cf-connecting-ip") ||
+        req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+        "127.0.0.1",
     });
 
     if (!result.success) {

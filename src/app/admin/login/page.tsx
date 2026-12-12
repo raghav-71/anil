@@ -26,7 +26,11 @@ export default function AdminLoginPage() {
     setLoading(false);
 
     if (res.success) {
-      window.location.href = "/admin";
+      const hostname = window.location.hostname.toLowerCase();
+      const configuredAdminHost = (process.env.NEXT_PUBLIC_ADMIN_HOST || "").toLowerCase();
+      const isSubdomain =
+        hostname.startsWith("admin.") || (Boolean(configuredAdminHost) && hostname === configuredAdminHost);
+      window.location.href = isSubdomain ? "/dashboard" : "/admin/dashboard";
     } else {
       setError(res.error || "Authentication failed.");
     }

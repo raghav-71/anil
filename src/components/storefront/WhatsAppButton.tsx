@@ -9,13 +9,11 @@ export function WhatsAppButton() {
   const [showTooltip, setShowTooltip] = useState(false);
   const [productTitle, setProductTitle] = useState<string | null>(null);
 
-  // Do not show floating button on admin dashboard
-  if (pathname.startsWith("/admin")) {
-    return null;
-  }
-
   // Detect product title from document or url if on a product page
   useEffect(() => {
+    if (pathname.startsWith("/admin")) {
+      return;
+    }
     if (pathname.startsWith("/product/")) {
       const heading = document.querySelector("h1");
       if (heading && heading.textContent) {
@@ -25,6 +23,11 @@ export function WhatsAppButton() {
       setProductTitle(null);
     }
   }, [pathname]);
+
+  // Do not show floating button on admin dashboard
+  if (pathname.startsWith("/admin")) {
+    return null;
+  }
 
   const defaultMessage = productTitle
     ? `Hello ANIL COMMUNICATION & ZEROX, I have an enquiry regarding "${productTitle}" on your website: ${typeof window !== "undefined" ? window.location.href : ""}. Please share price & availability.`

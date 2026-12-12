@@ -22,8 +22,8 @@ function getSupabaseAnonKey(): string {
  * Cookie-backed SSR Supabase client for Server Components and Route Handlers.
  * Respects Row Level Security (RLS) using the authenticated user's JWT.
  */
-export function createServerSupabase() {
-  const cookieStore = cookies();
+export async function createServerSupabase() {
+  const cookieStore = await cookies();
   return createServerClient(getSupabaseUrl(), getSupabaseAnonKey(), {
     cookies: {
       getAll() {

@@ -10,9 +10,10 @@ export const revalidate = 60;
 export default async function ProductDetailPage({
   params,
 }: {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 }) {
-  const product = await getProductBySlugServer(params.slug);
+  const { slug } = await params;
+  const product = await getProductBySlugServer(slug);
 
   if (!product) {
     return (

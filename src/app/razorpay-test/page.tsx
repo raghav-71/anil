@@ -201,7 +201,7 @@ export default function RazorpayTestPage() {
               </div>
 
               <div className="p-3 bg-slate-900 text-slate-100 rounded-xl font-mono text-[11px] overflow-x-auto space-y-1">
-                <div className="text-slate-400">// Server Verification Response (/api/verify-payment):</div>
+                <div className="text-slate-400">{"// Server Verification Response (/api/verify-payment):"}</div>
                 <pre>{JSON.stringify(result.verificationResult, null, 2)}</pre>
               </div>
             </div>
@@ -215,14 +215,14 @@ export default function RazorpayTestPage() {
             </div>
 
             <div className="p-3 bg-[#30241F] text-[#FFEDDB] rounded-xl font-mono text-[11px] overflow-x-auto space-y-2">
-              <p className="text-[#EFA3A0] font-semibold">// 1. Create Order:</p>
+              <p className="text-[#EFA3A0] font-semibold">{"// 1. Create Order:"}</p>
               <code>
                 curl -X POST http://localhost:3000/api/create-order \
                   -H &quot;Content-Type: application/json&quot; \
                   -d &apos;{JSON.stringify({ amount: 100, currency: "INR" })}&apos;
               </code>
 
-              <p className="text-[#EFA3A0] font-semibold pt-2">// 2. Verify Payment Signature:</p>
+              <p className="text-[#EFA3A0] font-semibold pt-2">{"// 2. Verify Payment Signature:"}</p>
               <code>
                 curl -X POST http://localhost:3000/api/verify-payment \
                   -H &quot;Content-Type: application/json&quot; \
